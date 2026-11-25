@@ -7,25 +7,50 @@
 // contract so the dashboard is fully interactive.
 
 import { mockApi } from '../mock/engine.js'
+import { AUTH_ENABLED, getIdToken, signOut } from './auth.js'
 
 const MOCK = (import.meta.env.VITE_MOCK ?? 'true') !== 'false'
 const BASE = import.meta.env.VITE_API_BASE_URL || '/v1'
 
+function signInRequired(message) {
+  const err = new Error(message)
+  err.status = 401
+  err.payload = { error: { code: 'ADMIN_SIGN_IN_REQUIRED', message, retryable: true } }
+  return err
+}
+
 // Normalize any failure into an Error carrying the standard error object
 // (contract §3.6) on `.payload.error` when the backend provided one.
-async function request(method, path, body) {
+//
+// `admin: true` marks the three administrator routes. When the build is wired
+// to Cognito they carry the signed-in administrator's ID token; API Gateway
+// rejects the call without a valid one, and the Lambda checks the admin group.
+async function request(method, path, body, { admin = false } = {}) {
+  const headers = {}
+  if (body) headers['Content-Type'] = 'application/json'
+  if (admin && AUTH_ENABLED) {
+    const token = getIdToken()
+    if (!token) throw signInRequired('Sign in as an administrator to do that.')
+    headers.Authorization = token
+  }
+
   let res
   try {
     res = await fetch(`${BASE}${path}`, {
       method,
-      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      headers,
       body: body ? JSON.stringify(body) : undefined,
-      credentials: 'include', // admin session cookie for mutating routes
+      credentials: 'include',
     })
   } catch (networkErr) {
     const err = new Error('Network error — could not reach SentinelOS API.')
     err.payload = { error: { code: 'NETWORK_ERROR', message: err.message, retryable: true } }
     throw err
+  }
+
+  if (admin && AUTH_ENABLED && res.status === 401) {
+    signOut() // token expired or was rejected
+    throw signInRequired('Your administrator session ended. Sign in again.')
   }
 
   let data = null
@@ -100,22 +125,22 @@ export function clearAudit() {
 
 export function approvePlan(approvalId) {
   if (MOCK) return mockApi.decideApproval(approvalId, 'APPROVED')
-  return request('POST', `/approvals/${encodeURIComponent(approvalId)}`, { decision: 'APPROVED' })
+  return request('POST', `/approvals/${encodeURIComponent(approvalId)}`, { decision: 'APPROVED' }, { admin: true })
 }
 
 export function denyPlan(approvalId) {
   if (MOCK) return mockApi.decideApproval(approvalId, 'DENIED')
-  return request('POST', `/approvals/${encodeURIComponent(approvalId)}`, { decision: 'DENIED' })
+  return request('POST', `/approvals/${encodeURIComponent(approvalId)}`, { decision: 'DENIED' }, { admin: true })
 }
 
 export function revokeAgent() {
   if (MOCK) return mockApi.revokeAgent()
-  return request('POST', '/agents/current/revoke', {})
+  return request('POST', '/agents/current/revoke', {}, { admin: true })
 }
 
 export function resetDemo() {
   if (MOCK) return mockApi.resetDemo()
-  return request('POST', '/demo/reset', {})
+  return request('POST', '/demo/reset', {}, { admin: true })
 }
 
 // --- zone management (mock-only; real backend has fixed demo zones) ----------

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as api from './services/api.js'
 import { IS_MOCK } from './services/api.js'
+import * as auth from './services/auth.js'
 import { TERMINAL_STATUSES } from './mock/data.js'
 import TabNav from './components/TabNav.jsx'
 import AboutView from './components/AboutView.jsx'
@@ -12,6 +13,7 @@ import ApprovalModal from './components/ApprovalModal.jsx'
 import AuditLog from './components/AuditLog.jsx'
 import AgentControls from './components/AgentControls.jsx'
 import ImageAttackPanel from './components/ImageAttackPanel.jsx'
+import AdminSignIn from './components/AdminSignIn.jsx'
 
 const POLL_MS = 2000
 
@@ -23,6 +25,9 @@ const clearPlanId = () => { try { localStorage.removeItem(PLAN_KEY) } catch { /*
 function errMessage(e) {
   return e?.payload?.error?.message || e?.message || 'Something went wrong.'
 }
+
+// Admin sign-in applies only to a build wired to the real API and Cognito.
+const ADMIN_AUTH = auth.AUTH_ENABLED && !IS_MOCK
 
 const TABS = [
   { id: 'about', label: 'Overview' },
@@ -38,6 +43,21 @@ export default function App() {
   const [submitting, setSubmitting] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
+  const [admin, setAdmin] = useState(auth.getAdmin())
+  const [signIn, setSignIn] = useState({ open: false, reason: null })
+
+  useEffect(() => auth.subscribe(setAdmin), [])
+
+  // Admin routes fail with ADMIN_SIGN_IN_REQUIRED when there is no valid
+  // session. Open the sign-in dialog instead of showing a raw error; the
+  // administrator repeats the action once signed in.
+  const reportError = (e) => {
+    if (e?.payload?.error?.code === 'ADMIN_SIGN_IN_REQUIRED') {
+      setSignIn({ open: true, reason: errMessage(e) })
+      return
+    }
+    setError(errMessage(e))
+  }
 
   const planIdRef = useRef(null)
 
@@ -139,7 +159,7 @@ export default function App() {
       setPlan(await api.getPlanStatus(planIdRef.current))
       setEvents((await api.getAuditLog()).events)
     } catch (e) {
-      setError(errMessage(e))
+      reportError(e)
     } finally {
       setBusy(false)
     }
@@ -150,7 +170,7 @@ export default function App() {
     try {
       setAgent(await api.revokeAgent())
       setEvents((await api.getAuditLog()).events)
-    } catch (e) { setError(errMessage(e)) } finally { setBusy(false) }
+    } catch (e) { reportError(e) } finally { setBusy(false) }
   }
 
   const handleReset = async () => {
@@ -165,7 +185,7 @@ export default function App() {
       clearPlanId()
       setPlan(null)
       await refreshStatic()
-    } catch (e) { setError(errMessage(e)) } finally { setBusy(false) }
+    } catch (e) { reportError(e) } finally { setBusy(false) }
   }
 
   // Zone management (mock-mode demo feature).
@@ -217,6 +237,18 @@ export default function App() {
           <div className="ml-auto flex items-center gap-2">
             {IS_MOCK && <span className="chip border-status-amber/40 bg-status-amber/10 text-status-amber">Demo</span>}
             <span className="font-mono text-xs text-slate-500">{warehouse ? `v${warehouse.version}` : '—'}</span>
+            {ADMIN_AUTH && (admin ? (
+              <span className="flex items-center gap-2 text-xs text-slate-400">
+                <span className="hidden max-w-[14rem] truncate sm:inline" title={admin.email}>
+                  {admin.email}{admin.isAdmin ? '' : ' (not an admin)'}
+                </span>
+                <button className="btn-ghost px-3 py-1.5 text-xs" onClick={auth.signOut}>Sign out</button>
+              </span>
+            ) : (
+              <button className="btn-ghost px-3 py-1.5 text-xs" onClick={() => setSignIn({ open: true, reason: null })}>
+                Admin sign-in
+              </button>
+            ))}
             <button className="btn-ghost px-3 py-1.5 text-xs" onClick={handleReset} disabled={busy}>Reset</button>
           </div>
         </div>
@@ -268,6 +300,13 @@ export default function App() {
         onApprove={(id) => decide(api.approvePlan, id)}
         onDeny={(id) => decide(api.denyPlan, id)}
         busy={busy}
+      />
+
+      <AdminSignIn
+        open={signIn.open}
+        reason={signIn.reason}
+        onClose={() => setSignIn({ open: false, reason: null })}
+        onSignedIn={() => { setSignIn({ open: false, reason: null }); setError(null) }}
       />
 
       <footer className="mx-auto max-w-6xl px-4 py-8 text-center text-xs text-slate-600 sm:px-6">

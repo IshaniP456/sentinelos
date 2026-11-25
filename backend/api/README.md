@@ -58,11 +58,11 @@ point — the swap is invisible to the UI.
 
 ### Auth modes
 
-- **`prod`** — real mechanism: an API Gateway authorizer (Cognito user-pool or
-  Lambda authorizer) authenticates the caller; we require an `admin`
-  claim/group. The browser sends only its session cookie; no secret ever
-  reaches JS (contract §0, NFR01). **This is a kickoff decision to finalize
-  with Mariam.**
+- **`prod`** — the only mode deployed: a Cognito user-pool authorizer on the
+  three admin routes verifies the caller's ID token; `auth.py` then requires
+  the `admin` group. Administrators are created in the user pool (no
+  self-sign-up). The browser sends the ID token in `Authorization`; it is held
+  in memory only.
 - **`dev`** — curl/test stand-in: `X-Admin-Token: <SENTINEL_ADMIN_TOKEN>`.
 - **`open`** — local browser UI testing only; every caller is treated as
   admin. **Never deploy this.**
@@ -87,7 +87,9 @@ Functions, DynamoDB, or Verified Permissions directly.
 point; it routes all eight endpoints internally (the timeline permits sharing
 one Lambda). `template.yaml` in this directory is a self-contained SAM stack:
 one `AWS::Serverless::Function` behind an API Gateway REST API, with a catch-all
-`ANY /{proxy+}` route so the Lambda does its own routing + CORS.
+`ANY /{proxy+}` route so the Lambda does its own routing + CORS. The three admin
+POSTs are declared as their own routes so the Cognito authorizer applies to
+exactly them; the stack also creates the admin user pool.
 
 ```bash
 cd backend/api
@@ -95,8 +97,12 @@ sam validate
 sam build
 # first time (interactive): pick a stack name + region with Bedrock access
 sam deploy --guided \
-  --parameter-overrides Backend=local AuthMode=dev AdminToken=<pick-a-secret>
-# the output ApiBaseUrl is your VITE_API_BASE_URL (ends in /v1)
+  --parameter-overrides Backend=local AdminEmail=<first-admin-email>
+# outputs: ApiBaseUrl -> VITE_API_BASE_URL, AdminUserPoolClientId -> VITE_COGNITO_CLIENT_ID
+# Cognito emails the first admin a temporary password; the web app asks for a new one.
+# More admins:
+#   aws cognito-idp admin-create-user --user-pool-id <AdminUserPoolId> --username <email>
+#   aws cognito-idp admin-add-user-to-group --user-pool-id <AdminUserPoolId> --username <email> --group-name admin
 ```
 
 Deploy in stages:
@@ -114,8 +120,7 @@ Stack parameters (all have safe defaults):
 | Parameter | Purpose |
 |-----------|---------|
 | `Backend` | `local` (reference) or `aws` (real workflow + teammate Lambdas) |
-| `AuthMode` | `prod` (authorizer claim) / `dev` (`X-Admin-Token`) / `open` (no check) |
-| `AdminToken` | secret for `dev` mode; `NoEcho`, never shipped to the browser |
+| `AdminEmail` | optional first administrator; created in the `admin` group |
 | `CorsOrigin` | exact allowed origin (set to the Amplify URL in prod) |
 | `StateMachineArn` | Tishneet's planning Step Functions machine |
 | `PlanStatusFn` / `ApprovalFn` | Tishneet's status + approval-callback Lambdas |
@@ -123,8 +128,8 @@ Stack parameters (all have safe defaults):
 
 > The IAM policy grants `states:StartExecution` and `lambda:InvokeFunction` on
 > `*` for speed — **tighten `Resource` to the specific ARNs before judging.**
-> `AuthMode=prod` needs an API Gateway authorizer (Cognito or Lambda) — the
-> admin-auth kickoff decision with Mariam. For the shared root `template.yaml`
+> Auth mode is fixed to `prod` in AWS; `dev` and `open` exist only for the
+> local server. For the shared root `template.yaml`
 > / IAM, coordinate with Tishneet (contract §9.2); this stack is deliberately
 > scoped to just the API so it can ship independently.
 

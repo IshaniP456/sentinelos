@@ -8,10 +8,13 @@ Mariam; this module keeps that decision in one pluggable place.
 IMPORTANT: there is NO shared admin secret in the frontend. The browser never
 holds a credential that grants admin authority. The two supported modes:
 
-* ``prod`` (default): an API Gateway authorizer (e.g. Cognito user-pool or a
-  Lambda authorizer) authenticates the caller and populates
-  ``event.requestContext.authorizer``. We require an ``admin`` claim/group.
-  The browser just sends its session cookie; the token never reaches JS.
+* ``prod`` (default): an API Gateway authorizer authenticates the caller and
+  populates ``event.requestContext.authorizer``. In the deployed stack this is
+  a Cognito user-pool authorizer on the three admin routes (see
+  ``template.yaml``): the browser signs in to Cognito and sends its ID token in
+  the ``Authorization`` header. The authorizer proves the token is genuine; this
+  module then requires membership of the ``admin`` group, so a signed-in user
+  who is not an administrator is still refused.
 
 * ``dev``: for local testing only. A server-side token
   (``SENTINEL_ADMIN_TOKEN``) must be presented in the ``X-Admin-Token``
@@ -83,7 +86,9 @@ def require_admin(event):
             try:
                 parsed = json.loads(value)
             except (ValueError, TypeError):
-                parsed = value.replace(" ", ",").split(",")
+                # Cognito via a REST authorizer sends "admin,ops"; an HTTP API
+                # JWT authorizer sends "[admin ops]". Accept both.
+                parsed = value.strip().strip("[]").replace(" ", ",").split(",")
             value = parsed if isinstance(parsed, list) else [parsed]
         if isinstance(value, list):
             groups.update(g.strip().lower() for g in value if isinstance(g, str))

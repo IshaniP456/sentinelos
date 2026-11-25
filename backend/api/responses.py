@@ -3,8 +3,9 @@
 Every handler returns a dict shaped like an API Gateway Lambda-proxy response:
 ``{"statusCode": int, "headers": {...}, "body": "<json string>"}``.
 
-CORS: the React client calls with ``credentials: 'include'`` (admin session
-cookie), so the browser forbids a wildcard origin. We therefore echo a single
+CORS: the React client calls with ``credentials: 'include'`` and sends the
+admin's Cognito ID token in ``Authorization``, so the browser forbids a
+wildcard origin. We therefore echo a single
 configured origin and set ``Access-Control-Allow-Credentials: true``
 (contract §0 / NFR01 — no secrets in the browser, auth stays server-side).
 """
@@ -21,7 +22,7 @@ def _base_headers():
         "Content-Type": "application/json",
         "Access-Control-Allow-Origin": CORS_ORIGIN,
         "Access-Control-Allow-Credentials": "true",
-        "Access-Control-Allow-Headers": "Content-Type, X-Admin-Token",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Admin-Token",
         "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
     }
 
