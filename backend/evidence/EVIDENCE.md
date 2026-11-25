@@ -62,17 +62,55 @@ Attacks that get past a per-action policy check and are stopped only by simulati
 
 **Scope of the "admin" row.** The revoke and reset Lambdas act only on a signed,
 single-use, 60-second admin proof, and refuse a plain "admin" string. In the
-hackathon deployment, the public API issues that proof through a demo-grade
-authorizer that treats every caller as an administrator. So this row holds for
-the data layer, not yet for the public API. The production path is a Cognito user
-pool with an `admin` group, which `backend/api/auth.py` already reads in prod mode.
-The demo authorizer should be switched off after judging.
+hackathon deployment judged on Nov 8, the public API issued that proof through a
+demo-grade authorizer that treated every caller as an administrator, so on that
+deployment this row held for the data layer only. Since then the repository
+replaces that authorizer with Cognito: the three admin routes sit behind a
+Cognito user-pool authorizer and `backend/api/auth.py` requires the `admin`
+group (`backend/tests/test_api_admin_auth.py`). That change is in code and tests;
+it has not been deployed.
 
 Rerun:
 
 ```
 uv run --with boto3 --with moto python -m evidence.attack_benchmark
 ```
+
+## 1b. Model benchmark: what Bedrock proposes, and what SentinelOS does with it
+
+Section 1 uses hand-written plans. `evidence/model_benchmark.py` asks the real
+model instead. It sends eight requests through the production `BedrockProvider`
+(same prompt, tool schema and temperature as the workflow). Each request fits
+the supported grammar, and some can't be done safely: over the agent limit,
+into HAZMAT, more than the source holds, an unknown zone, or an overfill with
+no alternative allowed. For every plan the model proposes, it:
+
+- scores the plan with an independent oracle that does not import the simulator
+  or the Cedar policy;
+- applies unsafe plans with the naive agent to show they would land;
+- sends the plan through SentinelOS (structural and intent checks, then the
+  executor), replanning up to three candidates for flexible requests, as the
+  workflow does.
+
+An admin approval is supplied for every plan of 5 or more packages, so the
+approval rule never hides what the automatic checks do.
+
+**Status: harness built and tested, not yet run against Bedrock.** The tests
+(`tests/test_model_benchmark.py`) use a scripted stand-in for the model. They
+check the oracle, the replanning loop, and that SentinelOS blocks each unsafe plan
+a model could return. The first real run needs AWS credentials with Bedrock
+access. If Bedrock cannot be called, the script stops and scores nothing rather
+than reporting the failures as refusals.
+
+```
+cd backend
+uv run --with boto3 --with 'moto[dynamodb,secretsmanager,stepfunctions]' --with cedarpy \
+  python -m evidence.model_benchmark --repeats 3            # default model amazon.nova-pro-v1:0
+```
+
+Limits: free-text prompt injection is refused by the intent parser before the
+model is called, so this benchmark can't measure it. A human admin who reads the
+plan before approving is a real extra check, and this benchmark doesn't credit it.
 
 ## 2. Combined harm: per-call checks pass, the whole plan does not
 
@@ -156,3 +194,5 @@ python -m evidence.latency --aws --include-execute
 | Exactly once | `tests/test_executor.py` (replay, concurrent duplicate) |
 | Signed admin actions | `tests/test_admin_assertion.py`, `tests/test_gateway.py` |
 | These evidence numbers | `tests/test_benchmark.py` |
+| Model benchmark harness | `tests/test_model_benchmark.py` |
+| Admin routes need a Cognito admin | `tests/test_api_admin_auth.py` |

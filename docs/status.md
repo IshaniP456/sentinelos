@@ -132,7 +132,16 @@ _Honest single-session observations — **two observed calls, not a percentile d
 
   We do **not** describe this as a "real admin login" anywhere.
 
-### Production admin auth — designed, not deployed (intentional for the demo)
+### Production admin auth — designed for the demo, now implemented (not deployed)
+
+**Update, Nov 24 2026:** the design below is now in the repository. `backend/api/template.yaml`
+creates the user pool, app client and `admin` group, declares the three admin routes with a
+Cognito authorizer, and fixes `SENTINEL_AUTH_MODE=prod`. The demo authorizer file is deleted.
+The web app has an admin sign-in dialog (`frontend/src/components/AdminSignIn.jsx`). Not yet
+deployed; the judged deployment described in this file still runs the demo authorizer until it
+is locked or deleted with `./scripts/teardown.sh`.
+
+The original design note, as written on Nov 8:
 `AUTH_MODE=prod` means `auth.py` already consumes real identity claims — it reads
 `cognito:groups` and `email` from the authorizer context and requires the caller
 to be in the **`admin`** group. So the production path is a drop-in, not a
@@ -155,6 +164,8 @@ deployed state**, no change needed.
 
 ## Notes
 - See the "Measured" section above for numbers + security posture.
-- **Post-judging security:** lock or remove the public demo authorizer right after
-  judging — one command, see [`docs/post-judging-teardown.md`](post-judging-teardown.md)
-  (`./scripts/post_judging_teardown.sh denyall`). Not run yet; the demo needs the stack.
+- **Post-judging security:** lock or remove the public demo authorizer. `./scripts/teardown.sh status`
+  shows what is still deployed; `lock` makes the old API refuse every call; `delete` removes
+  all three stacks, the retained tables and the Amplify app. Replaces the earlier
+  `post_judging_teardown.sh`, which covered only the API stack. Not run yet: it needs the
+  team's AWS credentials (Nov 24 2026).
